@@ -109,3 +109,8 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+.light { background: #ffffff; color: #213547; min-height: 100vh; }
+.dark { background: #1a1a1a; color: #f5f5f5; min-height: 100vh; }
+.card { border: 1px solid #8888; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+button { cursor: pointer; }

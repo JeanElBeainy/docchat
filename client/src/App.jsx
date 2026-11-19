@@ -6,13 +6,16 @@ import ProjectCard from './components/ProjectCard'
 import './App.css'
 
 function App() {
-  return (
-<main>
-<header><h1>My Portfolio</h1></header>
+const [dark, setDark] = useState(false); // [current value, function to change it]
+return (
+<main className={dark ? 'dark' : 'light'}>
+<header>
+<h1>My Portfolio</h1>
+<button onClick={() => setDark(!dark)}>Toggle theme</button>
+</header>
 <ProjectCard title="Team Project" description="A Flask web app." />
 <ProjectCard title="DocChat" description="React + AI you can ask about any document." />
 </main>
 );
 }
-
-export default App
+export default App;
