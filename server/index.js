@@ -32,6 +32,77 @@ function requireLogin(req, res, next) {
   next();
 }
 
+// ----- AI HELPERS: one function per AI service, same inputs and output -----
+
+// the AI services the chat dropdown may pick (anything else is rejected)
+const AI_PROVIDERS = ['gemini', 'deepseek'];
+const AI_NAMES = { gemini: 'Gemini', deepseek: 'DeepSeek' };
+
+// the same instructions for every AI, so answers stay grounded in the document
+function buildPrompt(documentText) {
+  return (
+    `You are a study assistant. Answer the student's question using ONLY ` +
+    `the course material below. If the answer is not in it, reply ` +
+    `"That isn't covered in this material." Never use outside knowledge.\n\n` +
+    `=== COURSE MATERIAL ===\n${documentText}`
+  );
+}
+
+async function askGemini(systemPrompt, message) {
+  const response = await ai.models.generateContent({
+    model: process.env.GEMINI_MODEL, // the model name comes from .env so it's easy to swap
+    contents: message,
+    config: { systemInstruction: systemPrompt },
+  });
+  return response.text;
+}
+
+// DeepSeek uses the OpenAI-style "chat completions" format, so plain fetch is enough
+async function askDeepSeek(systemPrompt, message) {
+  if (!process.env.DEEPSEEK_API_KEY) throw new Error('DEEPSEEK_API_KEY is missing from server/.env');
+  const r = await fetch('https://api.deepseek.com/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${process.env.DEEPSEEK_API_KEY}`, // the key stays on the server
+    },
+    body: JSON.stringify({
+      model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: message },
+      ],
+      thinking: { type: 'disabled' }, // no step-by-step reasoning: faster and cheaper for document Q&A
+    }),
+    signal: AbortSignal.timeout(60_000), // give up after 60 s instead of hanging forever
+  });
+  if (!r.ok) {
+    const err = new Error(`DeepSeek ${r.status}: ${await r.text()}`);
+    err.status = r.status; // same shape as Gemini's errors, so withRetry() can read it
+    throw err;
+  }
+  const data = await r.json();
+  return data.choices[0].message.content;
+}
+
+// "busy" errors that usually go away on their own: 429 = too many requests,
+// 500 = server error, 503 = model overloaded ("high demand")
+const BUSY_STATUSES = [429, 500, 503];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// run an AI call; if the service is busy, wait and try again (1 s, then 2 s)
+async function withRetry(callAI, attempts = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await callAI();
+    } catch (e) {
+      if (!BUSY_STATUSES.includes(e.status) || attempt >= attempts) throw e;
+      console.warn(`AI busy (${e.status}), retrying… attempt ${attempt + 1} of ${attempts}`);
+      await sleep(1000 * 2 ** (attempt - 1));
+    }
+  }
+}
+
 // ===== 3. ROUTES (all go here, ABOVE app.listen) =====
 
 // health route — kept from Session 1
@@ -100,7 +171,9 @@ app.post('/api/upload', requireLogin, upload.single('file'), async (req, res) =>
 
 // CHAT: answer the user's question using ONLY the text of their own uploaded document
 app.post('/api/chat', requireLogin, async (req, res) => {
-  const { message, documentId } = req.body;
+  const { message, documentId, provider = 'gemini' } = req.body;
+  // never trust the browser: only accept AI services from our own list
+  if (!AI_PROVIDERS.includes(provider)) return res.status(400).json({ error: 'Unknown AI model.' });
   try {
     // only let users read THEIR OWN document (ownership check — Week 13 / IDOR)
     const doc = await prisma.document.findFirst({
@@ -108,20 +181,16 @@ app.post('/api/chat', requireLogin, async (req, res) => {
     });
     if (!doc) return res.status(404).json({ error: 'Upload a document first.' });
 
-    const response = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL, // the model name comes from .env (see Step 1) so it's easy to swap
-      contents: message,
-      config: {
-        systemInstruction:
-          `You are a study assistant. Answer the student's question using ONLY ` +
-          `the course material below. If the answer is not in it, reply ` +
-          `"That isn't covered in this material." Never use outside knowledge.\n\n` +
-          `=== COURSE MATERIAL ===\n${doc.content}`,
-      },
-    });
-    res.json({ reply: response.text });
+    const ask = provider === 'deepseek' ? askDeepSeek : askGemini;
+    const reply = await withRetry(() => ask(buildPrompt(doc.content), message));
+    res.json({ reply, provider });
   } catch (e) {
     console.error(e); // log the real reason in the server terminal (never swallow errors silently)
+    if (BUSY_STATUSES.includes(e.status)) {
+      return res.status(503).json({
+        error: `${AI_NAMES[provider]} is very busy right now. Wait a minute and try again, or pick the other model.`,
+      });
+    }
     res.status(500).json({ error: 'DocChat is unavailable right now.' });
   }
 });
