@@ -35,17 +35,17 @@ function Chat({ documentId }) {
   }
 
   return (
-    <section aria-label="DocChat">
+    <section className="chat" aria-label="DocChat">
       <div className="chat-log">
         {messages.map((m, i) => (
           <p key={i} className={m.role}>
             <strong>{m.role}{m.provider && ` (${AI_MODELS[m.provider]})`}:</strong> {m.text}
           </p>
         ))}
-        {loading && <p>{AI_MODELS[provider]} is studying your material…</p>}
+        {loading && <p className="status">{AI_MODELS[provider]} is studying your material…</p>}
         {error && <p role="alert">{error}</p>}
       </div>
-      <form onSubmit={send}>
+      <form className="composer" onSubmit={send}>
         <label>AI model{' '}
           <select value={provider} onChange={(e) => setProvider(e.target.value)} disabled={loading}>
             {Object.entries(AI_MODELS).map(([value, name]) => (
