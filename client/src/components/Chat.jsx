@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';   // added useEffect
 
 // value sent to the server -> name shown to the user (must match AI_PROVIDERS in server/index.js)
 const AI_MODELS = { gemini: 'Gemini', deepseek: 'DeepSeek' };
@@ -9,6 +9,15 @@ function Chat({ documentId }) {
   const [provider, setProvider] = useState('gemini'); // which AI answers the next question
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!documentId) return;                       // nothing to load until a document is active
+    fetch(`/api/history?documentId=${documentId}`, { credentials: 'include' })   // credentials: send the session cookie
+      .then((r) => r.json())                        // parse the server's JSON reply
+      .then((data) =>                               // data.history is the saved rows, oldest first
+        setMessages(data.history.map((m) => ({ role: m.role, text: m.text })))   // reshape to what the chat renders
+      );
+  }, [documentId]);                  // re-run this effect each time the active document changes
 
   async function send(e) {
     e.preventDefault();

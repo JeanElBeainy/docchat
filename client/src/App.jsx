@@ -7,12 +7,28 @@ import Chat from './components/Chat';
 function App() {
   const [user, setUser] = useState(null);
   const [documentId, setDocumentId] = useState(null); // the active uploaded document
+  const [documentTitle, setDocumentTitle] = useState('');
+  const [registrationOpen, setRegistrationOpen] = useState(true);   // assume open until /api/me answers (avoids a flash)
 
   useEffect(() => { // on load, ask "who am I?"
     fetch('/api/me', { credentials: 'include' })
       .then((r) => r.json())
-      .then((data) => setUser(data.user));
+      // store BOTH the logged-in user and whether sign-up is open
+      .then((data) => { setUser(data.user); setRegistrationOpen(data.registrationOpen); });
   }, []);
+
+  // after login (including after a reload), re-select the most recent document so its chat history loads
+  useEffect(() => {
+    if (!user) return;                                    // wait until we know who's logged in
+    fetch('/api/documents', { credentials: 'include' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.documents.length) {
+          setDocumentId(data.documents[0].id);
+          setDocumentTitle(data.documents[0].title);   // ADDED: remember the title for the uploader
+        }
+      });
+  }, [user]);                                             // runs when `user` becomes set
 
   async function logout() {
     await fetch('/api/logout', { method: 'POST', credentials: 'include' });
@@ -26,7 +42,7 @@ function App() {
           <h1>DocChat</h1>
           <p>Hi, {user.name}! <button onClick={logout}>Log out</button></p>
         </header>
-        <Uploader onUploaded={setDocumentId} />
+        <Uploader onUploaded={setDocumentId} currentTitle={documentTitle} />
         <Chat documentId={documentId} />
       </main>
     );
@@ -40,7 +56,8 @@ function App() {
       <div className="auth-forms">
         <section>
           <h2>Create an account</h2>
-          <RegisterForm onLoggedIn={setUser} />
+          {/* closed on the live site → the form shows but is disabled */}
+          <RegisterForm onLoggedIn={setUser} disabled={!registrationOpen} />
         </section>
         <section>
           <h2>Or log in</h2>
